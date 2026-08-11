@@ -1,0 +1,54 @@
+x-s3-environment: &s3-environment
+  STORAGE_BACKEND: s3
+  S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+  S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:9000}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_BUCKET: ${S3_BUCKET:-mediaflow}
+  S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-mediaflow}
+  S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-mediaflow-secret}
+  S3_USE_PATH_STYLE: "true"
+
+services:
+  minio:
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-mediaflow}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-mediaflow-secret}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      <<: *s3-environment
+    volumes: !override
+      - ./backend:/app
+      - backend_scratch:/var/lib/mediaflow/scratch
+
+  worker:
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      <<: *s3-environment
+      RUN_MIGRATIONS: "false"
+    volumes: !override
+      - ./backend:/app
+      - worker_scratch:/var/lib/mediaflow/scratch

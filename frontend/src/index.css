@@ -1,0 +1,71 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-surface: #070b0d;
+  --color-nav: #080c0e;
+  --color-panel: #0d1316;
+  --color-raised: #111a1d;
+  --color-inset: #091114;
+
+  --color-line: #1c292d;
+  --color-line-subtle: #162125;
+
+  --color-accent: #22c983;
+  --color-accent-bright: #2ddb91;
+  --color-accent-hover: #1fb978;
+  --color-green-deep: #0c6b49;
+  --color-green-tint: #09291f;
+
+  --color-ink: #f4f7f6;
+  --color-muted: #9aa5a3;
+  --color-faint: #697572;
+  --color-danger: oklch(66% 0.17 22);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-surface text-ink antialiased;
+  }
+
+  button:not(:disabled),
+  summary,
+  select:not(:disabled),
+  label[data-control]:not([data-disabled]),
+  [role='button']:not([aria-disabled='true']),
+  [role='option']:not([aria-disabled='true']),
+  input:is([type='checkbox'], [type='radio'], [type='file']):not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled,
+  [aria-disabled='true'] {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+
+  ::selection {
+    @apply bg-green-tint text-ink;
+  }
+
+  ::-webkit-scrollbar {
+    @apply size-2;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-line;
+  }
+}
+
+@utility field {
+  @apply w-full rounded-lg border border-line bg-inset px-3 text-sm text-ink transition-colors placeholder:text-faint hover:border-green-deep focus:border-accent;
+}

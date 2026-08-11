@@ -1,0 +1,133 @@
+x-backend-runtime: &backend-runtime
+  depends_on:
+    db:
+      condition: service_healthy
+  environment: &backend-environment
+    APP_NAME: ${APP_NAME:-MediaFlow}
+    ENVIRONMENT: ${ENVIRONMENT:-development}
+    DEBUG: ${DEBUG:-true}
+    DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://mediaflow:mediaflow@db:5432/mediaflow}
+    DATABASE_ECHO: ${DATABASE_ECHO:-false}
+    CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+    STORAGE_ROOT: ${STORAGE_ROOT:-/var/lib/mediaflow/media}
+    LOCAL_SCRATCH_ROOT: ${LOCAL_SCRATCH_ROOT:-/var/lib/mediaflow/scratch}
+    LOCAL_SCRATCH_MAX_BYTES: ${LOCAL_SCRATCH_MAX_BYTES:-8589934592}
+    S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+    S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-}
+    S3_REGION: ${S3_REGION:-us-east-1}
+    S3_BUCKET: ${S3_BUCKET:-mediaflow}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+    S3_USE_PATH_STYLE: ${S3_USE_PATH_STYLE:-true}
+    S3_PRESIGN_EXPIRY_SECONDS: ${S3_PRESIGN_EXPIRY_SECONDS:-900}
+    UPLOAD_DIRECT_THRESHOLD_BYTES: ${UPLOAD_DIRECT_THRESHOLD_BYTES:-67108864}
+    DOWNLOAD_DIRECT_THRESHOLD_BYTES: ${DOWNLOAD_DIRECT_THRESHOLD_BYTES:-16777216}
+    UPLOAD_RESERVATION_TTL_MINUTES: ${UPLOAD_RESERVATION_TTL_MINUTES:-60}
+    MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-536870912}
+    CONVERSION_TIMEOUT_SECONDS: ${CONVERSION_TIMEOUT_SECONDS:-600}
+    PROBE_TIMEOUT_SECONDS: ${PROBE_TIMEOUT_SECONDS:-30}
+    ARCHIVE_MAX_ENTRIES: ${ARCHIVE_MAX_ENTRIES:-5000}
+    ARCHIVE_MAX_EXTRACTED_BYTES: ${ARCHIVE_MAX_EXTRACTED_BYTES:-2147483648}
+    QUICK_WORKSPACE_TTL_MINUTES: ${QUICK_WORKSPACE_TTL_MINUTES:-60}
+    WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-1}
+    WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+    WORKER_ID_PREFIX: ${WORKER_ID_PREFIX:-mediaflow}
+    JOB_HEARTBEAT_INTERVAL_SECONDS: ${JOB_HEARTBEAT_INTERVAL_SECONDS:-2}
+    STALE_JOB_TIMEOUT_SECONDS: ${STALE_JOB_TIMEOUT_SECONDS:-30}
+    JOB_MAX_ATTEMPTS: ${JOB_MAX_ATTEMPTS:-3}
+    JOB_RETRY_DELAY_SECONDS: ${JOB_RETRY_DELAY_SECONDS:-5}
+    CLEANUP_INTERVAL_SECONDS: ${CLEANUP_INTERVAL_SECONDS:-300}
+    PROGRESS_UPDATE_INTERVAL_SECONDS: ${PROGRESS_UPDATE_INTERVAL_SECONDS:-1}
+    WORKER_SHUTDOWN_GRACE_SECONDS: ${WORKER_SHUTDOWN_GRACE_SECONDS:-15}
+    FFMPEG_CANCEL_GRACE_SECONDS: ${FFMPEG_CANCEL_GRACE_SECONDS:-3}
+    ANONYMOUS_SESSION_TTL_HOURS: ${ANONYMOUS_SESSION_TTL_HOURS:-24}
+    TEMPORARY_WORKSPACE_TTL_HOURS: ${TEMPORARY_WORKSPACE_TTL_HOURS:-24}
+    MAX_FILES_PER_WORKSPACE: ${MAX_FILES_PER_WORKSPACE:-100}
+    MAX_FILES_PER_UPLOAD: ${MAX_FILES_PER_UPLOAD:-20}
+    MAX_WORKSPACE_BYTES: ${MAX_WORKSPACE_BYTES:-2147483648}
+    SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:-mediaflow_session}
+    SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+    SESSION_COOKIE_SAMESITE: ${SESSION_COOKIE_SAMESITE:-lax}
+    ACCOUNT_SESSION_TTL_HOURS: ${ACCOUNT_SESSION_TTL_HOURS:-168}
+    MAX_PERSISTENT_WORKSPACES_PER_USER: ${MAX_PERSISTENT_WORKSPACES_PER_USER:-20}
+    ACCOUNT_COOKIE_NAME: ${ACCOUNT_COOKIE_NAME:-mediaflow_account}
+    ACCOUNT_COOKIE_SECURE: ${ACCOUNT_COOKIE_SECURE:-false}
+    ACCOUNT_COOKIE_SAMESITE: ${ACCOUNT_COOKIE_SAMESITE:-lax}
+    ACCOUNT_COOKIE_DOMAIN: ${ACCOUNT_COOKIE_DOMAIN:-}
+    CSRF_COOKIE_NAME: ${CSRF_COOKIE_NAME:-mediaflow_csrf}
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mediaflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mediaflow}
+      POSTGRES_DB: ${POSTGRES_DB:-mediaflow}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mediaflow} -d ${POSTGRES_DB:-mediaflow}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    <<: *backend-runtime
+    build: ./backend
+    image: mediaflow-backend:local
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    volumes:
+      - ./backend:/app
+      - media_data:/var/lib/mediaflow/media
+      - backend_scratch:/var/lib/mediaflow/scratch
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/db', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  worker:
+    <<: *backend-runtime
+    image: mediaflow-backend:local
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      <<: *backend-environment
+      RUN_MIGRATIONS: "false"
+    volumes:
+      - ./backend:/app
+      - media_data:/var/lib/mediaflow/media
+      - worker_scratch:/var/lib/mediaflow/scratch
+    command: ["mediaflow", "worker"]
+    stop_grace_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      target: dev
+    depends_on:
+      - backend
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+      VITE_CSRF_COOKIE_NAME: ${VITE_CSRF_COOKIE_NAME:-mediaflow_csrf}
+    ports:
+      - "${FRONTEND_PORT:-5173}:5173"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+
+volumes:
+  postgres_data:
+  media_data:
+  backend_scratch:
+  worker_scratch:
+  minio_data:
+  frontend_node_modules:
